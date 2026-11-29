@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>読書のしおり</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f6f5ef; color: #202d26; font: 16px/1.65 system-ui, sans-serif; }
+  main { max-width: 640px; margin: auto; padding: 28px 18px max(32px, env(safe-area-inset-bottom)); }
+  h1, h2 { line-height: 1.35; }
+  h1 { margin: 0; font: bold 2rem/1.3 "Hiragino Mincho ProN", serif; }
+  h2 { font-size: 1.15rem; margin: 0 0 6px; }
+  header, nav, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  header { justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+  nav { margin-bottom: 12px; }
+  button, input, textarea { font: inherit; }
+  button { min-height: 44px; padding: 7px 14px; border: 1px solid #9daba0; border-radius: 9px; background: #fff; color: #203b2d; }
+  .primary, [aria-pressed="true"] { background: #244b37; color: #fff; border-color: #244b37; }
+  input, textarea { width: 100%; padding: 10px 12px; border: 1px solid #9daba0; border-radius: 9px; background: #fff; color: inherit; }
+  textarea { resize: vertical; }
+  label { display: block; margin-bottom: 12px; }
+  article, form { background: #fff; padding: 17px; border: 1px solid #dce1d8; border-radius: 13px; margin: 12px 0; }
+  p, blockquote { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  blockquote { padding-left: 12px; border-left: 3px solid #72917d; font-family: "Hiragino Mincho ProN", serif; }
+  .muted, small { color: #506357; }
+  .actions { margin-top: 12px; }
+  #message:empty { display: none; }
+</style>
+<main>
+  <header>
+    <h1>読書のしおり</h1>
+    <button id="add" class="primary" type="button">＋ 本を記録</button>
+  </header>
+
+  <p id="message" role="status"></p>
+  <form id="editor" hidden>
+    <h2 id="editor-title">本を記録</h2>
+    <label>本のタイトル<input name="title" required></label>
+    <label>著者<input name="author"></label>
+    <label>読んだ日<input name="date" type="date"></label>
+    <label>印象に残った言葉 <small>1行にひとつずつ</small>
+      <textarea name="quotes" rows="4"></textarea>
+    </label>
+    <label>感想<textarea name="review" rows="5"></textarea></label>
+    <div class="actions">
+      <button class="primary">保存</button>
+      <button id="cancel" type="button">キャンセル</button>
+    </div>
+  </form>
+
+  <nav aria-label="表示切り替え">
+    <button id="books" type="button" aria-pressed="true">本棚</button>
+    <button id="words" type="button" aria-pressed="false">残した言葉</button>
+  </nav>
+  <input id="search" type="search" aria-label="読書記録を検索" placeholder="本の名前・言葉・感想を検索">
+  <section id="results" aria-label="読書記録"></section>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const key = 'reading-notes-v1';
+  const editor = byId('editor');
+  const search = byId('search');
+  const results = byId('results');
+  const message = byId('message');
+  let records = [];
+  let canSave = true;
+  let editing = null;
+  let view = 'books';
+
+  try {
+    records = JSON.parse(localStorage.getItem(key) || '[]');
+    if (!Array.isArray(records)) throw new Error('Invalid records');
+  } catch {
+    records = [];
+    canSave = false;
+    message.textContent = '保存済みの記録を読み込めませんでした。';
+  }
+
+  function element(tag, text, className = '') {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    node.className = className;
+    return node;
+  }
+
+  function action(label, handler) {
+    const button = element('button', label);
+    button.type = 'button';
+    button.onclick = handler;
+    return button;
+  }
+
+  function save(next) {
+    try {
+      if (!canSave) throw new Error('Storage unavailable');
+      localStorage.setItem(key, JSON.stringify(next));
+      records = next;
+      return true;
+    } catch {
+      message.textContent = '保存できませんでした。Safariの保存設定や空き容量を確認してください。';
+      return false;
+    }
+  }
+
+  function openEditor(book) {
+    editing = book ? book.id : null;
+    editor.reset();
+    byId('editor-title').textContent = book ? '記録を編集' : '本を記録';
+    if (book) {
+      for (const field of ['title', 'author', 'date', 'review']) {
+        editor.elements[field].value = book[field];
+      }
+      editor.elements.quotes.value = book.quotes.join('\n');
+    }
+    editor.hidden = false;
+    editor.elements.title.focus();
+  }
+
+  function render() {
+    const query = search.value.trim().toLocaleLowerCase();
+    const matches = text => text.toLocaleLowerCase().includes(query);
+    results.replaceChildren();
+
+    for (const book of records) {
+      const source = [book.title, book.author].filter(Boolean).join(' ／ ');
+      if (view === 'words') {
+        for (const quote of book.quotes) {
+          if (!matches(quote) && !matches(source)) continue;
+          const card = element('article', '');
+          card.append(element('blockquote', quote), element('p', source, 'muted'));
+          results.append(card);
+        }
+        continue;
+      }
+
+      if (!matches([source, book.review, ...book.quotes].join(' '))) continue;
+      const card = element('article', '');
+      card.append(element('h2', book.title));
+      const details = [book.author, book.date].filter(Boolean).join(' ／ ');
+      if (details) card.append(element('p', details, 'muted'));
+      for (const quote of book.quotes) card.append(element('blockquote', quote));
+      if (book.review) card.append(element('h3', '感想'), element('p', book.review));
+      const actions = element('div', '', 'actions');
+      actions.append(action('編集', () => openEditor(book)));
+      actions.append(action('削除', () => {
+        if (confirm(`「${book.title}」の記録を削除しますか？`) &&
+            save(records.filter(record => record.id !== book.id))) {
+          if (editing === book.id) editor.hidden = true;
+          message.textContent = '記録を削除しました。';
+          render();
+        }
+      }));
+      card.append(actions);
+      results.append(card);
+    }
+
+    if (!results.childElementCount) {
+      const empty = query ? '一致する記録がありません。'
+        : view === 'books' ? '「＋ 本を記録」から、最初の一冊を残せます。'
+        : '本を記録するときに書いた言葉が、ここに並びます。';
+      results.append(element('p', empty, 'muted'));
+    }
+  }
+
+  byId('add').onclick = () => openEditor();
+  byId('cancel').onclick = () => { editor.hidden = true; };
+  for (const tab of ['books', 'words']) {
+    byId(tab).onclick = () => {
+      view = tab;
+      byId('books').setAttribute('aria-pressed', String(view === 'books'));
+      byId('words').setAttribute('aria-pressed', String(view === 'words'));
+      search.placeholder = view === 'books'
+        ? '本の名前・言葉・感想を検索' : '言葉や本の名前を検索';
+      render();
+    };
+  }
+  search.oninput = render;
+
+  editor.onsubmit = event => {
+    event.preventDefault();
+    const data = new FormData(editor);
+    const value = name => String(data.get(name)).trim();
+    const title = value('title');
+    if (!title) {
+      message.textContent = '本のタイトルを入れてください。';
+      editor.elements.title.focus();
+      return;
+    }
+    const book = {
+      id: editing ?? crypto.randomUUID(),
+      title,
+      author: value('author'),
+      date: value('date'),
+      review: value('review'),
+      quotes: value('quotes').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    };
+    const next = editing
+      ? records.map(record => record.id === editing ? book : record)
+      : [book, ...records];
+    if (save(next)) {
+      editor.hidden = true;
+      message.textContent = '記録を保存しました。';
+      search.value = '';
+      byId('books').click();
+    }
+  };
+
+  render();
+</script>
+</html>
